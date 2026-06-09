@@ -497,9 +497,10 @@ export default function PlannerApp({ planner: initialPlanner, categories: initia
                         placed.push({ row, start: entry.start_day, end: entry.end_day });
                         const cat = categories.find(c => c.id === entry.category_id) || null;
                         const span = entry.end_day - entry.start_day + 1;
-                        // Can wrap if: 1-2 day span AND nothing else on row 0 overlapping it
-                        const hasOverlapOnSameRows = placed.filter(p => p.row === row).length > 1;
-                        const canWrap = span <= 2 && row === 0 && !hasOverlapOnSameRows;
+                        // Can wrap if 1-2 day span on row 0.
+                        // Row assignment already prevents time-overlapping entries from sharing a row,
+                        // so row===0 alone is the right check — no need to scan other month entries.
+                        const canWrap = span <= 2 && row === 0;
                         return (
                           <EntryBar
                             key={entry.id}
