@@ -94,17 +94,53 @@ function openPrintWindow(planner: Planner, categories: Category[], entries: Entr
   });
 
   // Legend
+  const MONTHS_ABB_P = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   let legendCols = '';
   categories.forEach(cat => {
+    const catName = cat.name.toLowerCase();
+    const isHabits = catName.includes('habit');
+    const isDailyVitamins = catName.includes('vitamin') || catName.includes('daily v');
+    const isMirror = !isHabits && !isDailyVitamins && !catName.includes('misogi') && !catName.includes('explore');
+    const hasIdeasSection = catName.includes('misogi') || catName.includes('explore');
+
+    // Compute confirmed entries
+    const seen = new Map<string, number>();
+    entries.filter(e => e.category_id === cat.id).forEach(e => {
+      const existing = seen.get(e.label);
+      if (existing === undefined || e.month < existing) seen.set(e.label, e.month);
+    });
+    const confirmed = Array.from(seen.entries())
+      .sort((a, b) => a[1] - b[1])
+      .map(([label, month]) => `<div style="font-size:7.5px;line-height:1.4;margin-bottom:1px;"><span style="display:inline-block;width:4px;height:4px;border-radius:50%;background:${cat.color};margin-right:4px;vertical-align:middle;"></span>${label} <span style="color:#7a7064;">(${MONTHS_ABB_P[month]})</span></div>`);
+
     const items = (cat.items || []).filter(Boolean);
+
+    let content = '';
+    if (isMirror || hasIdeasSection) {
+      if (confirmed.length === 0) {
+        content += `<div style="font-size:7px;color:#c9bfa8;font-style:italic;">Nothing confirmed yet</div>`;
+      } else {
+        content += confirmed.join('');
+      }
+    }
+    if (hasIdeasSection && items.length > 0) {
+      content += `<div style="display:flex;align-items:center;gap:4px;margin:5px 0 4px;">
+        <div style="flex:1;height:1px;background:#e0d7c0;"></div>
+        <span style="font-size:6.5px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#8a3a2a;">Potential Ideas</span>
+        <div style="flex:1;height:1px;background:#e0d7c0;"></div>
+      </div>`;
+      content += items.map(it => `<div style="font-size:7.5px;color:#8a3a2a;line-height:1.4;">${it}</div>`).join('');
+    }
+    if (isHabits || isDailyVitamins) {
+      content += items.map(it => `<div style="font-size:7.5px;color:#4a4238;line-height:1.4;">${it}</div>`).join('');
+    }
+
     legendCols += `<div>
       <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;padding-bottom:3px;border-bottom:1px solid #e0d7c0;">
         <div style="width:9px;height:9px;background:${cat.color};border-radius:2px;flex-shrink:0;"></div>
         <span style="font-family:'Fraunces',serif;font-weight:700;font-size:10px;color:#2a2620;">${cat.name}</span>
       </div>
-      <div style="font-size:7.5px;color:#8a3a2a;line-height:1.4;">
-        ${items.map(it => `<div>${it}</div>`).join('')}
-      </div>
+      ${content}
     </div>`;
   });
 
@@ -582,8 +618,34 @@ export default function PlannerApp({ planner: initialPlanner, categories: initia
             {categories.map(cat => {
               const locked = isCoreCategory(cat);
               const lockTooltip = 'Core framework category — name and description are locked. You can change the color and add items.';
+              const catName = cat.name.toLowerCase();
+              const isHabits = catName.includes('habit');
+              const isDailyVitamins = catName.includes('vitamin') || catName.includes('daily v');
+              const isMirror = !isHabits && !isDailyVitamins &&
+                !catName.includes('misogi') && !catName.includes('explore');
+              const hasIdeasSection = catName.includes('misogi') || catName.includes('explore');
+
+              // Compute confirmed entries from calendar — deduplicated by label (keep earliest month)
+              const MONTHS_ABB = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+              const confirmedEntries = (() => {
+                if (!isMirror && !hasIdeasSection) return [];
+                const seen = new Map<string, number>(); // label -> earliest month
+                entries
+                  .filter(e => e.category_id === cat.id)
+                  .forEach(e => {
+                    const existing = seen.get(e.label);
+                    if (existing === undefined || e.month < existing) {
+                      seen.set(e.label, e.month);
+                    }
+                  });
+                return Array.from(seen.entries())
+                  .sort((a, b) => a[1] - b[1])
+                  .map(([label, month]) => ({ label, monthAbb: MONTHS_ABB[month] }));
+              })();
+
               return (
                 <div className="legend-category" key={cat.id}>
+                  {/* Category name */}
                   <div className="legend-header">
                     <div className="legend-swatch" style={{ background: cat.color }} />
                     {readOnly ? (
@@ -597,7 +659,8 @@ export default function PlannerApp({ planner: initialPlanner, categories: initia
                       <input className="legend-name" value={cat.name} onChange={e => updateCategory(cat.id, { name: e.target.value })} />
                     )}
                   </div>
-                  {/* description (screen-only) */}
+
+                  {/* Description — screen only */}
                   {readOnly ? (
                     <div className="legend-desc-static screen-only">{cat.description}</div>
                   ) : locked ? (
@@ -605,16 +668,88 @@ export default function PlannerApp({ planner: initialPlanner, categories: initia
                   ) : (
                     <textarea className="legend-desc screen-only" value={cat.description} onChange={e => updateCategory(cat.id, { description: e.target.value })} />
                   )}
-                  {/* items (always shown) */}
-                  {readOnly ? (
-                    <div className="legend-items-static">
-                      {(cat.items || []).filter(Boolean).map((it, i) => <div key={i}>• {it}</div>)}
+
+                  {/* ── MIRROR categories: Mini Adventures, Biz Trips ── */}
+                  {isMirror && (
+                    <div className="legend-confirmed-list">
+                      {confirmedEntries.length === 0 ? (
+                        <div className="legend-empty-state">
+                          Nothing confirmed yet — add entries to the calendar and they'll appear here automatically.
+                        </div>
+                      ) : (
+                        confirmedEntries.map(({ label, monthAbb }, i) => (
+                          <div key={i} className="legend-confirmed-item">
+                            <span className="legend-confirmed-dot" style={{ background: cat.color }} />
+                            <span className="legend-confirmed-label">{label} <span className="legend-confirmed-month">({monthAbb})</span></span>
+                          </div>
+                        ))
+                      )}
                     </div>
-                  ) : (
+                  )}
+
+                  {/* ── IDEAS categories: Misogi, Explore 6x ── */}
+                  {hasIdeasSection && (
                     <>
-                      <textarea className="legend-items" placeholder="Items, one per line…" value={(cat.items || []).join('\n')} onChange={e => updateCategory(cat.id, { items: e.target.value.split('\n') })} onInput={e => { const t = e.target as HTMLTextAreaElement; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }} />
-                      {cat.name.toLowerCase().includes('habit') && (
-                        <div className="legend-hint">Start each line with Q1 -, Q2 -, Q3 -, Q4 - to show habits on the calendar above.</div>
+                      {/* Confirmed from calendar */}
+                      <div className="legend-confirmed-list">
+                        {confirmedEntries.length === 0 ? (
+                          <div className="legend-empty-state">
+                            Nothing confirmed yet — add entries to the calendar and they'll appear here automatically.
+                          </div>
+                        ) : (
+                          confirmedEntries.map(({ label, monthAbb }, i) => (
+                            <div key={i} className="legend-confirmed-item">
+                              <span className="legend-confirmed-dot" style={{ background: cat.color }} />
+                              <span className="legend-confirmed-label">{label} <span className="legend-confirmed-month">({monthAbb})</span></span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      {/* Divider */}
+                      <div className="legend-ideas-divider">
+                        <div className="legend-ideas-rule" />
+                        <span className="legend-ideas-label">Potential Ideas</span>
+                        <div className="legend-ideas-rule" />
+                      </div>
+
+                      {/* Ideas textarea */}
+                      {readOnly ? (
+                        <div className="legend-items-static">
+                          {(cat.items || []).filter(Boolean).map((it, i) => <div key={i}>• {it}</div>)}
+                        </div>
+                      ) : (
+                        <textarea
+                          className="legend-items"
+                          placeholder="Ideas, one per line…"
+                          value={(cat.items || []).join('\n')}
+                          onChange={e => updateCategory(cat.id, { items: e.target.value.split('\n') })}
+                          onInput={e => { const t = e.target as HTMLTextAreaElement; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }}
+                        />
+                      )}
+                    </>
+                  )}
+
+                  {/* ── MANUAL categories: Habits, Daily Vitamins ── */}
+                  {(isHabits || isDailyVitamins) && (
+                    <>
+                      {readOnly ? (
+                        <div className="legend-items-static">
+                          {(cat.items || []).filter(Boolean).map((it, i) => <div key={i}>• {it}</div>)}
+                        </div>
+                      ) : (
+                        <>
+                          <textarea
+                            className="legend-items"
+                            placeholder="Items, one per line…"
+                            value={(cat.items || []).join('\n')}
+                            onChange={e => updateCategory(cat.id, { items: e.target.value.split('\n') })}
+                            onInput={e => { const t = e.target as HTMLTextAreaElement; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }}
+                          />
+                          {isHabits && (
+                            <div className="legend-hint">Start each line with Q1 -, Q2 -, Q3 -, Q4 - to show habits on the calendar above.</div>
+                          )}
+                        </>
                       )}
                     </>
                   )}
@@ -1445,6 +1580,21 @@ const styles = `
 .legend-items, .legend-items-static { font-size: 11px; color: var(--accent); line-height: 1.55; background: transparent; border: none; padding: 0; resize: none; font-family: inherit; width: 100%; min-height: 0; overflow: hidden; white-space: pre-wrap; font-weight: 500; }
 .legend-items:focus { outline: 1px dashed var(--rule); outline-offset: 2px; }
 .legend-hint { font-size: 10px; color: var(--ink-mute); font-style: italic; line-height: 1.4; margin-top: 4px; }
+
+/* Confirmed items (auto from calendar) */
+.legend-confirmed-list { display: flex; flex-direction: column; gap: 3px; }
+.legend-confirmed-item { display: flex; align-items: baseline; gap: 5px; font-size: 11px; line-height: 1.45; }
+.legend-confirmed-dot { width: 5px; height: 5px; border-radius: 50%; flex-shrink: 0; margin-top: 4px; }
+.legend-confirmed-label { color: var(--ink); font-weight: 500; }
+.legend-confirmed-month { color: var(--ink-mute); font-weight: 400; }
+
+/* Empty state */
+.legend-empty-state { font-size: 10px; color: var(--ink-mute); font-style: italic; line-height: 1.5; }
+
+/* Potential Ideas divider */
+.legend-ideas-divider { display: flex; align-items: center; gap: 6px; margin: 10px 0 6px; }
+.legend-ideas-rule { flex: 1; height: 1px; background: var(--rule-soft); }
+.legend-ideas-label { font-size: 8px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
 
 .planner-footer { margin-top: 56px; text-align: center; border-top: 1px solid var(--rule); padding-top: 20px; }
 .footer-mark { font-family: 'Fraunces', serif; font-size: 12px; letter-spacing: 0.4em; color: var(--ink-mute); font-weight: 600; }
