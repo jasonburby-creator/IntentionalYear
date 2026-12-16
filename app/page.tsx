@@ -45,6 +45,7 @@ export default async function HomePage({ searchParams }: { searchParams: { year?
 
   return (
     <PlannerApp
+      key={planner.id}
       planner={planner}
       categories={categories || []}
       entries={entries || []}
